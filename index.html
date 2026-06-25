@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スーパーの価格 単価比較ツール</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .rank-1 { background: linear-gradient(135deg, rgba(234,179,8,0.2), rgba(234,179,8,0.05)); border-color: rgba(234,179,8,0.5); }
+  .rank-2 { background: linear-gradient(135deg, rgba(156,163,175,0.2), rgba(156,163,175,0.05)); border-color: rgba(156,163,175,0.4); }
+  .rank-3 { background: linear-gradient(135deg, rgba(180,120,60,0.2), rgba(180,120,60,0.05)); border-color: rgba(180,120,60,0.4); }
+  .best-badge { animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.7} }
+  .drag-over { border: 2px dashed #8b5cf6 !important; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-emerald-950 via-teal-900 to-slate-900 min-h-screen text-white">
+<div class="max-w-4xl mx-auto px-4 py-8">
+  <div class="text-center mb-8">
+    <h1 class="text-4xl font-bold mb-2">🛒 単価比較ツール</h1>
+    <p class="text-emerald-300">本当にお得な商品を見つけよう</p>
+  </div>
+
+  <!-- Tax toggle & Unit type -->
+  <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+    <div class="flex items-center gap-3">
+      <span class="text-sm text-white/60">税表示:</span>
+      <div class="flex bg-white/10 rounded-lg p-1">
+        <button onclick="setTax('excl')" id="btn-excl" class="tax-btn px-3 py-1 rounded-md text-sm active bg-white/20">税抜</button>
+        <button onclick="setTax('incl')" id="btn-incl" class="tax-btn px-3 py-1 rounded-md text-sm">税込（10%）</button>
+      </div>
+    </div>
+    <div class="flex items-center gap-3">
+      <span class="text-sm text-white/60">比較単位:</span>
+      <select id="unit-type" onchange="recalcAll()" class="bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-sm">
+        <option value="100g">100g あたり</option>
+        <option value="100ml">100ml あたり</option>
+        <option value="1pc">1枚・1個あたり</option>
+        <option value="1m">1m あたり</option>
+      </select>
+    </div>
+    <button onclick="clearAll()" class="text-sm text-red-400 hover:text-red-300 border border-red-400/30 hover:border-red-400 rounded-lg px-3 py-2">🗑 全クリア</button>
+  </div>
+
+  <!-- Add Item Form -->
+  <div class="bg-white/5 border border-white/10 rounded-2xl p-5 mb-6">
+    <h2 class="font-semibold mb-4">商品を追加</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+      <input type="text" id="item-name" placeholder="商品名（例: コーヒー豆）" class="sm:col-span-2 bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-white placeholder-white/30 focus:outline-none focus:border-emerald-400" aria-label="商品名">
+      <input type="number" id="item-price" placeholder="価格（円）" min="0" step="1" class="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-white placeholder-white/30 focus:outline-none focus:border-emerald-400" aria-label="価格">
+      <input type="number" id="item-qty" placeholder="内容量（g/ml/枚）" min="0" step="0.1" class="bg-white/10 border border-white/20 rounded-xl px-4 py-3 text-white placeholder-white/30 focus:outline-none focus:border-emerald-400" aria-label="内容量">
+    </div>
+    <div class="flex gap-3 mt-3">
+      <button onclick="addItem()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 rounded-xl py-3 font-medium">+ 追加して比較</button>
+      <button onclick="addToFavorites()" class="bg-yellow-600/50 hover:bg-yellow-600/70 rounded-xl px-4 py-3 text-sm">⭐ お気に入り保存</button>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div id="results-area" class="space-y-3 mb-8"></div>
+
+  <!-- Favorites -->
+  <div class="bg-white/5 border border-white/10 rounded-2xl p-5">
+    <h3 class="font-semibold mb-4">⭐ よく買う商品リスト</h3>
+    <div id="favorites-list" class="space-y-2"></div>
+    <p id="no-favs" class="text-white/40 text-sm text-center py-3">お気に入りはまだありません</p>
+  </div>
+</div>
+
+<script>
+let items = [];
+let taxMode = 'excl';
+const TAX = 1.10;
+
+function setTax(mode) {
+  taxMode = mode;
+  document.querySelectorAll('.tax-btn').forEach(b=>b.classList.remove('bg-white/20'));
+  document.getElementById(`btn-${mode}`).classList.add('bg-white/20');
+  recalcAll();
+}
+
+function getEffectivePrice(price) {
+  return taxMode === 'incl' ? price * TAX : price;
+}
+
+function getUnitLabel() { return document.getElementById('unit-type').value; }
+
+function calcUnitPrice(price, qty) {
+  const unit = getUnitLabel();
+  const eff = getEffectivePrice(price);
+  if(unit === '100g' || unit === '100ml') return qty > 0 ? (eff / qty * 100) : 0;
+  if(unit === '1pc' || unit === '1m') return qty > 0 ? eff / qty : 0;
+  return 0;
+}
+
+function addItem() {
+  const name = document.getElementById('item-name').value.trim() || `商品${items.length+1}`;
+  const price = parseFloat(document.getElementById('item-price').value) || 0;
+  const qty = parseFloat(document.getElementById('item-qty').value) || 0;
+  if(price <= 0 || qty <= 0) { alert('価格と内容量を入力してください'); return; }
+  items.push({ id: Date.now(), name, price, qty });
+  document.getElementById('item-name').value = '';
+  document.getElementById('item-price').value = '';
+  document.getElementById('item-qty').value = '';
+  recalcAll();
+}
+
+function addToFavorites() {
+  const name = document.getElementById('item-name').value.trim();
+  const price = parseFloat(document.getElementById('item-price').value) || 0;
+  const qty = parseFloat(document.getElementById('item-qty').value) || 0;
+  if(!name || price <= 0 || qty <= 0) { alert('商品名・価格・内容量を入力してください'); return; }
+  const favs = JSON.parse(localStorage.getItem('grocery_favs') || '[]');
+  favs.push({ id: Date.now(), name, price, qty });
+  localStorage.setItem('grocery_favs', JSON.stringify(favs));
+  renderFavorites();
+}
+
+function removeItem(id) {
+  items = items.filter(i=>i.id !== id);
+  recalcAll();
+}
+
+function recalcAll() {
+  const unit = getUnitLabel();
+  const unitLabel = { '100g':'100gあたり', '100ml':'100mlあたり', '1pc':'1個あたり', '1m':'1mあたり' }[unit];
+  const withUnit = items.map(i=>({ ...i, unitPrice: calcUnitPrice(i.price, i.qty) }));
+  withUnit.sort((a,b)=>a.unitPrice-b.unitPrice);
+  const minPrice = withUnit[0]?.unitPrice || 1;
+
+  const area = document.getElementById('results-area');
+  if(items.length === 0) {
+    area.innerHTML = '<div class="text-center py-8 text-white/40">商品を追加してください</div>';
+    return;
+  }
+
+  area.innerHTML = withUnit.map((item, idx) => {
+    const rankClass = idx===0?'rank-1':idx===1?'rank-2':idx===2?'rank-3':'';
+    const rankEmoji = idx===0?'🥇':idx===1?'🥈':idx===2?'🥉':'';
+    const pctVsMin = ((item.unitPrice/minPrice-1)*100).toFixed(1);
+    const barWidth = (minPrice/item.unitPrice*100).toFixed(1);
+    const taxLabel = taxMode==='incl'?`（税込: ¥${Math.round(getEffectivePrice(item.price))}）`:'';
+    return `
+    <div class="border rounded-2xl p-4 ${rankClass}">
+      <div class="flex items-start justify-between mb-2">
+        <div class="flex items-center gap-2">
+          <span class="text-2xl">${rankEmoji||`#${idx+1}`}</span>
+          <div>
+            <div class="font-semibold">${item.name}</div>
+            <div class="text-xs text-white/50">¥${item.price.toLocaleString()} / ${item.qty}${unit==='1m'?'m':'g'} ${taxLabel}</div>
+          </div>
+        </div>
+        <button onclick="removeItem(${item.id})" class="text-white/30 hover:text-red-400 text-lg" aria-label="削除">✕</button>
+      </div>
+      <div class="flex items-center gap-3">
+        <div class="flex-1">
+          <div class="w-full bg-white/10 rounded-full h-3 mb-1">
+            <div class="h-3 rounded-full ${idx===0?'bg-yellow-400':'bg-emerald-500/60'}" style="width:${barWidth}%"></div>
+          </div>
+        </div>
+        <div class="text-right">
+          <div class="font-bold text-lg ${idx===0?'text-yellow-400':''}">¥${item.unitPrice.toFixed(1)}</div>
+          <div class="text-xs text-white/50">${unitLabel}</div>
+        </div>
+        ${idx===0?'<span class="best-badge bg-yellow-500/30 text-yellow-300 text-xs px-2 py-1 rounded-lg border border-yellow-500/50">最安</span>':`<span class="text-xs text-red-400">+${pctVsMin}%</span>`}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderFavorites() {
+  const favs = JSON.parse(localStorage.getItem('grocery_favs') || '[]');
+  const list = document.getElementById('favorites-list');
+  const noFavs = document.getElementById('no-favs');
+  if(favs.length === 0) { list.innerHTML=''; noFavs.classList.remove('hidden'); return; }
+  noFavs.classList.add('hidden');
+  list.innerHTML = favs.map(f=>`
+    <div class="flex items-center justify-between bg-white/5 rounded-xl px-4 py-2">
+      <div>
+        <span class="font-medium text-sm">${f.name}</span>
+        <span class="text-xs text-white/40 ml-2">¥${f.price} / ${f.qty}${getUnitLabel()==='1m'?'m':'g'}</span>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="loadFav(${f.id})" class="text-emerald-400 hover:text-emerald-300 text-xs border border-emerald-400/30 rounded-lg px-2 py-1">読込</button>
+        <button onclick="removeFav(${f.id})" class="text-red-400 hover:text-red-300 text-xs">✕</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function loadFav(id) {
+  const favs = JSON.parse(localStorage.getItem('grocery_favs') || '[]');
+  const f = favs.find(f=>f.id===id);
+  if(!f) return;
+  document.getElementById('item-name').value = f.name;
+  document.getElementById('item-price').value = f.price;
+  document.getElementById('item-qty').value = f.qty;
+}
+
+function removeFav(id) {
+  const favs = JSON.parse(localStorage.getItem('grocery_favs') || '[]').filter(f=>f.id!==id);
+  localStorage.setItem('grocery_favs', JSON.stringify(favs));
+  renderFavorites();
+}
+
+function clearAll() {
+  if(items.length === 0) return;
+  if(!confirm('比較リストをクリアしますか？')) return;
+  items = [];
+  recalcAll();
+}
+
+// Sample data on load
+items = [
+  { id:1, name:'ブランドA 醤油 500ml', price: 198, qty: 500 },
+  { id:2, name:'スーパーPB 醤油 1L', price: 278, qty: 1000 },
+  { id:3, name:'業務用 醤油 1.8L', price: 448, qty: 1800 },
+];
+recalcAll();
+renderFavorites();
+</script>
+</body>
+</html>
